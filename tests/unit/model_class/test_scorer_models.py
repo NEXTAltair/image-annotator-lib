@@ -17,7 +17,12 @@ from PIL import Image
 from image_annotator_lib.core.model_factory import ModelLoad
 from image_annotator_lib.core.types import ScoreScale, UnifiedAnnotationResult
 from image_annotator_lib.model_class.pipeline_scorers import AestheticShadow, CafePredictor
-from image_annotator_lib.model_class.scorer_clip import ImprovedAesthetic, WaifuAesthetic
+from image_annotator_lib.model_class.scorer_clip import (
+    ImprovedAesthetic,
+    PonyV7Aesthetic,
+    WaifuAesthetic,
+    pony_score_label,
+)
 
 
 def track_loaded_components(mock_load):
@@ -1018,3 +1023,111 @@ def test_score_scale_is_frozen():
     assert scale.higher_is_better is True  # default
     with pytest.raises(dataclasses.FrozenInstanceError):
         scale.higher_is_better = False
+
+
+# ==============================================================================
+# Issue #197 (Task L2): PonyV7Aesthetic & score_labels フック
+# ==============================================================================
+
+
+@pytest.fixture
+def mock_pony_scorer_config(managed_config_registry):
+    """Register PonyV7Aesthetic configuration."""
+    config = {
+        "class": "PonyV7Aesthetic",
+        "model_path": "model_name/pony-v7-aesthetic",
+        "base_model": "openai/clip-vit-large-patch14",
+        "device": "cpu",
+        "activation_type": "ReLU",
+        "estimated_size_gb": 0.016,
+        "type": "scorer",
+        "capabilities": ["scores", "score_labels"],
+    }
+    managed_config_registry.set("test_pony_v7_aesthetic", config)
+    return "test_pony_v7_aesthetic"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("raw", "label"),
+    [
+        (-0.5, "score_0"),
+        (0.0, "score_0"),
+        (0.0999, "score_0"),
+        (0.1, "score_1"),
+        (0.5, "score_5"),
+        (0.7, "score_7"),
+        (0.99, "score_9"),
+        (1.0, "score_9"),
+        (3.2, "score_9"),
+    ],
+)
+def test_pony_score_label_matches_reference(raw, label):
+    """配布元参照実装のラベル変換式の境界値が一致する。"""
+    assert pony_score_label(raw) == label
+
+
+@pytest.mark.unit
+def test_pony_format_predictions_returns_raw_score_and_label(
+    mock_pony_scorer_config, mock_clip_components, test_image, mock_capabilities_canonical_scorer
+):
+    """PonyV7Aesthetic が生スコア (clamp なし) と score_N ラベルを返す。"""
+    with patch("image_annotator_lib.core.model_factory.ModelLoad.load_clip_components") as mock_load:
+        track_loaded_components(mock_load)
+        mock_clip_model = MagicMock()
+        mock_classifier = MagicMock()
+        mock_clip_model.get_image_features.return_value = torch.randn(1, 768) * 10
+        mock_classifier.return_value = torch.tensor([[0.734]])
+        mock_load.return_value = {
+            "clip_model": mock_clip_model,
+            "model": mock_classifier,
+            "processor": mock_clip_components["processor"],
+            "model_path": "/fake/v2.ckpt",
+        }
+
+        scorer = PonyV7Aesthetic(mock_pony_scorer_config)
+        with scorer:
+            processed = scorer._preprocess_images([test_image])
+            raw_outputs = scorer._run_inference(processed)
+            formatted = scorer._format_predictions(raw_outputs)
+
+        assert len(formatted) == 1
+        result = formatted[0]
+        assert result.scores == {"aesthetic": pytest.approx(0.734)}
+        assert result.score_labels == ["score_7"]
+        assert result.score_scales == {"aesthetic": ScoreScale((0.0, 1.0), higher_is_better=True)}
+        assert result.tags is None
+
+        # 数値スコア自体は clamp しない (ADR 0009)
+        unclamped = scorer._format_predictions(torch.tensor([1.25]))
+        assert unclamped[0].scores == {"aesthetic": pytest.approx(1.25)}
+        assert unclamped[0].score_labels == ["score_9"]
+
+
+@pytest.mark.unit
+def test_improved_aesthetic_still_returns_no_score_labels(
+    mock_clip_scorer_config, mock_clip_components, test_image, mock_capabilities_regression_scorer
+):
+    """既存 regression scorer (ImprovedAesthetic) は score_labels が None のまま。"""
+    with patch("image_annotator_lib.core.model_factory.ModelLoad.load_clip_components") as mock_load:
+        track_loaded_components(mock_load)
+        mock_clip_model = MagicMock()
+        mock_classifier = MagicMock()
+        mock_clip_model.get_image_features.return_value = torch.randn(1, 512) * 10
+        mock_classifier.return_value = torch.tensor([[6.2]])
+        mock_load.return_value = {
+            "clip_model": mock_clip_model,
+            "model": mock_classifier,
+            "processor": mock_clip_components["processor"],
+            "model_path": "/fake/clip/path",
+        }
+
+        scorer = ImprovedAesthetic(mock_clip_scorer_config)
+        with scorer:
+            processed = scorer._preprocess_images([test_image])
+            raw_outputs = scorer._run_inference(processed)
+            formatted = scorer._format_predictions(raw_outputs)
+
+        assert formatted[0].scores == {"aesthetic": pytest.approx(6.2)}
+        assert formatted[0].score_labels is None
+        assert formatted[0].tags is None
