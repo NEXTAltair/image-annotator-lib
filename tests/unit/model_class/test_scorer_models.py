@@ -783,6 +783,131 @@ def test_waifuaesthetic_classifier_loads_fc_weights():
 
 
 # ==============================================================================
+# Issue #197 (Task L1): CLIPLoader Lightning checkpoint & missing keys 検出
+# ==============================================================================
+
+
+@pytest.mark.unit
+def test_normalize_checkpoint_unwraps_lightning_and_renames_model_prefix():
+    """Lightning checkpoint から state_dict を展開し model.N.* を layers.N.* へ読み替える。"""
+    from image_annotator_lib.core.loaders.clip_loader import CLIPLoader
+
+    loader = CLIPLoader("pony_v7_aesthetic", "cpu")
+    w0 = torch.randn(1024, 768)
+    ckpt = {
+        "epoch": 3,
+        "pytorch-lightning_version": "2.3.3",
+        "state_dict": {
+            "model.0.weight": w0,
+            "model.0.bias": torch.zeros(1024),
+            "model.3.weight": torch.zeros(512, 1024),
+            "model.3.bias": torch.zeros(512),
+            "model.6.weight": torch.zeros(1, 512),
+            "model.6.bias": torch.zeros(1),
+        },
+    }
+    sd = loader._normalize_checkpoint(ckpt)
+    assert set(sd) == {f"layers.{i}.{p}" for i in (0, 3, 6) for p in ("weight", "bias")}
+    assert torch.equal(sd["layers.0.weight"], w0)
+    assert loader._infer_classifier_structure(sd) == [1024, 512]
+
+
+@pytest.mark.unit
+def test_normalize_checkpoint_passes_flat_state_dict_through():
+    """平坦な state_dict は変更せずそのまま返す。"""
+    from image_annotator_lib.core.loaders.clip_loader import CLIPLoader
+
+    loader = CLIPLoader("ImprovedAesthetic", "cpu")
+    flat = {"layers.0.weight": torch.zeros(2, 2)}
+    assert loader._normalize_checkpoint(flat) is flat
+
+
+@pytest.mark.unit
+def test_pony_head_loads_all_weights_with_relu():
+    """正規化後の state_dict が Classifier([1024, 512], ReLU) に欠落なくロードされる。"""
+    from image_annotator_lib.core.loaders.clip_loader import CLIPLoader
+
+    loader = CLIPLoader("pony_v7_aesthetic", "cpu")
+    w6 = torch.randn(1, 512)
+    ckpt = {
+        "epoch": 3,
+        "pytorch-lightning_version": "2.3.3",
+        "state_dict": {
+            "model.0.weight": torch.randn(1024, 768),
+            "model.0.bias": torch.randn(1024),
+            "model.3.weight": torch.randn(512, 1024),
+            "model.3.bias": torch.randn(512),
+            "model.6.weight": w6.clone(),
+            "model.6.bias": torch.randn(1),
+        },
+    }
+    sd = loader._normalize_checkpoint(ckpt)
+    head = loader._create_and_load_classifier_head(
+        input_size=768,
+        hidden_sizes=[1024, 512],
+        state_dict=sd,
+        activation_type="ReLU",
+        final_activation_type=None,
+        model_path_for_log="test/v2.ckpt",
+    )
+    assert torch.equal(head.state_dict()["layers.6.weight"], w6)
+
+
+@pytest.mark.unit
+def test_classifier_head_missing_keys_raises_model_load_error():
+    """分類器ヘッドに読み込まれないキーがあれば ModelLoadError を送出する。"""
+    from image_annotator_lib.core.loaders.clip_loader import CLIPLoader
+    from image_annotator_lib.exceptions.errors import ModelLoadError
+
+    loader = CLIPLoader("pony_v7_aesthetic", "cpu")
+    partial_sd = {
+        "layers.0.weight": torch.randn(1024, 768),
+        "layers.0.bias": torch.randn(1024),
+    }
+    with pytest.raises(ModelLoadError):
+        loader._create_and_load_classifier_head(
+            input_size=768,
+            hidden_sizes=[1024, 512],
+            state_dict=partial_sd,
+            activation_type="ReLU",
+            final_activation_type=None,
+            model_path_for_log="test/partial.ckpt",
+        )
+
+
+@pytest.mark.unit
+def test_improved_aesthetic_layout_passes_missing_keys_check():
+    """ImprovedAesthetic の実キー構成 (layers.{0,2,4,6,7}, activation なし) でロードが通る。"""
+    from image_annotator_lib.core.loaders.clip_loader import CLIPLoader
+
+    loader = CLIPLoader("ImprovedAesthetic", "cpu")
+    w7 = torch.randn(1, 16)
+    sd = {
+        "layers.0.weight": torch.randn(1024, 768),
+        "layers.0.bias": torch.randn(1024),
+        "layers.2.weight": torch.randn(128, 1024),
+        "layers.2.bias": torch.randn(128),
+        "layers.4.weight": torch.randn(64, 128),
+        "layers.4.bias": torch.randn(64),
+        "layers.6.weight": torch.randn(16, 64),
+        "layers.6.bias": torch.randn(16),
+        "layers.7.weight": w7.clone(),
+        "layers.7.bias": torch.randn(1),
+    }
+    hidden_sizes = loader._infer_classifier_structure(sd)
+    assert hidden_sizes == [1024, 128, 64, 16]
+    head = loader._create_and_load_classifier_head(
+        input_size=768,
+        hidden_sizes=hidden_sizes,
+        state_dict=sd,
+        activation_type=None,
+        final_activation_type=None,
+        model_path_for_log="test/sac+logos+ava1-l14-linearMSE.pth",
+    )
+    assert torch.equal(head.state_dict()["layers.7.weight"], w7)
+
+
+# ==============================================================================
 # Issue #144: score_scales メタデータ (ADR 0009)
 # ==============================================================================
 

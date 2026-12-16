@@ -30,6 +30,23 @@ class CLIPLoader(LoaderBase):
     ベースの CLIP モデル/プロセッサと分類器ヘッドをロードする。
     """
 
+    def _normalize_checkpoint(self, loaded: dict[str, Any]) -> dict[str, Any]:
+        """Lightning checkpoint の state_dict 展開と model.{n} キーの読み替えを行う。
+
+        Args:
+            loaded: torch.load で読み込んだチェックポイント辞書。
+
+        Returns:
+            正規化済みの state_dict。該当しない場合は引数をそのまま返す。
+        """
+        state_dict = loaded["state_dict"] if isinstance(loaded.get("state_dict"), dict) else loaded
+        if not any(re.match(r"^model\.\d+\.(weight|bias)$", key) for key in state_dict):
+            return state_dict
+        return {
+            re.sub(r"^model\.(\d+)\.(weight|bias)$", r"layers.\1.\2", key): value
+            for key, value in state_dict.items()
+        }
+
     def _infer_classifier_structure(self, state_dict: dict[str, Any]) -> list[int]:
         """state_dict から分類器ヘッドの隠れ層サイズを推測する。
 
@@ -77,9 +94,7 @@ class CLIPLoader(LoaderBase):
         logger.info(f"推測された隠れ層サイズ: {hidden_sizes}")
         return hidden_sizes
 
-    def _remap_state_dict_keys(
-        self, state_dict: dict[str, Any], classifier: nn.Module
-    ) -> dict[str, Any]:
+    def _remap_state_dict_keys(self, state_dict: dict[str, Any], classifier: nn.Module) -> dict[str, Any]:
         """fc{n} 形式のキーを classifier の layers.{n} 形式にリネームする。
 
         WaifuAesthetic 等の fc{n}.weight/bias 命名の重みファイルに対応。
@@ -101,14 +116,14 @@ class CLIPLoader(LoaderBase):
             return state_dict
 
         remapped: dict[str, Any] = {}
-        for fc_w_key, clf_w_key in zip(fc_weight_keys, clf_weight_keys):
+        for fc_w_key, clf_w_key in zip(fc_weight_keys, clf_weight_keys, strict=True):
             remapped[clf_w_key] = state_dict[fc_w_key]
             fc_b_key = fc_w_key.replace(".weight", ".bias")
             clf_b_key = clf_w_key.replace(".weight", ".bias")
             if fc_b_key in state_dict:
                 remapped[clf_b_key] = state_dict[fc_b_key]
 
-        logger.debug(f"state_dict キーリネーム: {list(zip(fc_weight_keys, clf_weight_keys))}")
+        logger.debug(f"state_dict キーリネーム: {list(zip(fc_weight_keys, clf_weight_keys, strict=True))}")
         return remapped
 
     def _load_base_clip_components(self, base_model: str) -> tuple[CLIPProcessor, CLIPModel, int]:
@@ -170,7 +185,13 @@ class CLIPLoader(LoaderBase):
             final_activation=final_activation_func,
         )
         state_dict_to_load = self._remap_state_dict_keys(state_dict, classifier_head)
-        classifier_head.load_state_dict(state_dict_to_load, strict=False)
+        incompatible = classifier_head.load_state_dict(state_dict_to_load, strict=False)
+        if incompatible.missing_keys:
+            raise ModelLoadError(
+                f"CLIP分類器ヘッド '{model_path_for_log}' のロードで必須キーが欠落しています: "
+                f"{incompatible.missing_keys}",
+                model_path=model_path_for_log,
+            )
         classifier_head = classifier_head.to(self.device).eval()
         logger.debug(f"CLIP分類器ヘッド '{model_path_for_log}' ロード完了 (デバイス: {self.device})")
         return classifier_head
@@ -201,7 +222,13 @@ class CLIPLoader(LoaderBase):
             if local_path is None:
                 logger.error(f"分類器ヘッドパス '{model_path}' 解決失敗。")
                 return None
-            state_dict = torch.load(local_path, map_location=self.device)
+            loaded = torch.load(local_path, map_location=self.device)
+            if not isinstance(loaded, dict):
+                raise ModelLoadError(
+                    f"CLIP分類器ヘッド '{model_path}' のチェックポイント形式が不正です: {type(loaded).__name__}",
+                    model_path=model_path,
+                )
+            state_dict = self._normalize_checkpoint(loaded)
             logger.debug("重みロード完了、構造推測開始...")
 
             # 3. 分類器構造を推測
@@ -232,6 +259,8 @@ class CLIPLoader(LoaderBase):
             }
             return result
 
+        except ModelLoadError:
+            raise
         except FileNotFoundError as e:
             logger.error(f"CLIPモデル作成エラー: ファイル未検出: {e}")
             return None
