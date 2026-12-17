@@ -176,6 +176,10 @@ class ClipBaseAnnotator(LocalModelAnnotator):
             logger.exception(f"CLIP Scorer '{self.model_name}' 推論中にエラー: {e}")
             raise RuntimeError(f"CLIP Scorer 推論エラー: {e}") from e
 
+    def _generate_score_labels(self, score: float) -> list[str] | None:
+        """スコア値から canonical な score_labels を生成するフック (既定 None)。"""
+        return None
+
     def _format_predictions(self, raw_outputs: torch.Tensor) -> list[UnifiedAnnotationResult]:
         """CLIP生出力を統一UnifiedAnnotationResultにフォーマット"""
         from ..utils import get_model_capabilities
@@ -187,11 +191,13 @@ class ClipBaseAnnotator(LocalModelAnnotator):
             score_list = [float(s) for s in scores]
 
             has_scores = TaskCapability.SCORES in capabilities
+            has_score_labels = TaskCapability.SCORE_LABELS in capabilities
             # ADR 0009: scores を返す場合のみ値域メタデータも添える (scores と整合)
             score_scales = self.SCORE_SCALE if has_scores and self.SCORE_SCALE else None
 
             results = []
             for score in score_list:
+                score_labels = self._generate_score_labels(score) if has_score_labels else None
                 results.append(
                     UnifiedAnnotationResult(
                         model_name=self.model_name,
@@ -200,6 +206,7 @@ class ClipBaseAnnotator(LocalModelAnnotator):
                         captions=None,  # CLIPスコアラーはキャプション生成なし
                         scores={"aesthetic": score} if has_scores else None,
                         score_scales=score_scales,
+                        score_labels=score_labels,
                         framework="pytorch",
                         raw_output={
                             "tensor_shape": list(raw_outputs.shape),

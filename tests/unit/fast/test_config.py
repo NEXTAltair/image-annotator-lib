@@ -410,7 +410,12 @@ def test_load_config_from_file_errors(tmp_path):
 # (resources/system/annotator_config.toml) の間で capabilities drift を起こし、
 # predictor が生成する score_labels に対し SCORE_LABELS capability が欠落して
 # ValidationError になっていた。両ファイル間で drift しないことを固定する。
-_CANONICAL_LABEL_SCORERS = ["aesthetic_shadow_v1", "aesthetic_shadow_v2", "cafe_aesthetic"]
+_CANONICAL_LABEL_SCORERS = [
+    "aesthetic_shadow_v1",
+    "aesthetic_shadow_v2",
+    "cafe_aesthetic",
+    "pony_v7_aesthetic",
+]
 
 
 @pytest.mark.fast
@@ -442,6 +447,20 @@ def test_scorer_capabilities_no_drift_between_config_and_template():
         assert sorted(project_config[model_name]["capabilities"]) == sorted(
             template_config[model_name]["capabilities"]
         ), f"{model_name}: config と template で capabilities が drift している"
+
+
+@pytest.mark.fast
+def test_pony_v7_aesthetic_present_in_all_three_configs():
+    """pony_v7_aesthetic が config / template / sample の 3 ファイルに一貫した capabilities で存在する。"""
+    expected_capabilities = ["score_labels", "scores"]
+    for path_str in (
+        "config/annotator_config.toml",
+        "src/image_annotator_lib/resources/system/annotator_config.toml",
+        "config/annotator_config-sample.toml",
+    ):
+        cfg = toml.load(Path(path_str))
+        assert "pony_v7_aesthetic" in cfg, f"{path_str} に [pony_v7_aesthetic] が無い"
+        assert sorted(cfg["pony_v7_aesthetic"]["capabilities"]) == expected_capabilities
 
 
 # ADR 0023 Phase 1 (Issue #35, PR #40): `save_available_api_models` /

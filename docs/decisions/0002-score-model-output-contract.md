@@ -1,7 +1,7 @@
 ---
 type: ADR
 title: "Score Model Output Contract"
-status: Accepted
+status: Accepted (amended 2026-12-16)
 timestamp: 2026-05-17
 tags: [scoring, annotation]
 depends_on: [torch]
@@ -268,3 +268,20 @@ score-derived categorical label を `ratings` と呼ぶ案であり、rating mod
   - `https://github.com/christophschuhmann/improved-aesthetic-predictor`
   - `https://huggingface.co/hakurei/waifu-diffusion-v1-4/tree/main/models`
   - `https://github.com/waifu-diffusion/aesthetic`
+  - `https://huggingface.co/purplesmartai/aesthetic-classifier`
+
+## Addendum (2026-12-16): PonyV7Aesthetic の score_N ラベル (Issue #197)
+
+`PonyV7Aesthetic` (`purplesmartai/aesthetic-classifier` の `v2.ckpt`) を追加するにあたり、
+同モデルの `score_labels` の位置づけを明確化する。
+
+- **Canonical label としての扱い**: `PonyV7Aesthetic` は `capabilities = ["scores", "score_labels"]` を持つ。
+  ラベル化式 `int(max(0.0, min(0.99, raw)) * 10)` → `f"score_{n}"` (値域 `score_0` 〜 `score_9`) は
+  配布元の公式 Colab 参照実装そのものに定められているため、配布元保証の canonical label に該当する。
+- **独自整数ビンタグ排除方針の維持**: 本 ADR の「`[CAFE]score_N` / `[IAP]score_N` / `[WD]score_N` など
+  配布元保証外の独自整数ビンタグを lib では生成しない」という原則は変更しない。
+  `score_N` の採用は配布元自身の変換式に基づく例外ではなく、「配布元が canonical な分類ラベルを
+  提供する scorer」の定義に従う適用である。
+- **生スコアの非 clamp (ADR 0009 整合)**: 参照実装はラベル化時に `[0.0, 0.99]` へ clamp するが、
+  `UnifiedAnnotationResult.scores["aesthetic"]` は他の非有界 CLIP regression と同様に clamp せず生値を返し、
+  `SCORE_SCALE` に名目値域 `(0.0, 1.0)` を宣言する。

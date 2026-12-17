@@ -15,7 +15,7 @@ docs 全体の frontmatter 規約は [ADR 0010](0010-okf-frontmatter-for-docs.md
 | ADR | タイトル | 日付 | ステータス |
 |---|---|---|---|
 | [0001](0001-runtime-validation-test-lanes.md) | Runtime Validation Test Lanes | 2026-05-17 | Accepted (amended 2026-05-18) |
-| [0002](0002-score-model-output-contract.md) | Score Model Output Contract | 2026-05-17 | Accepted |
+| [0002](0002-score-model-output-contract.md) | Score Model Output Contract | 2026-05-17 | Accepted (amended 2026-12-16) |
 | [0003](0003-rating-model-output-contract.md) | Rating Model Output Contract | 2026-05-21 | Accepted |
 | [0004](0004-onnx-tagger-loader-and-model-selection.md) | ONNX Tagger Loader and Model Selection | 2026-05-21 | Accepted |
 | [0005](0005-provider-batch-api-contract.md) | Provider Batch API Contract | 2026-05-25 | Accepted |

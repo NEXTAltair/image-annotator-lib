@@ -41,6 +41,16 @@ class = "WaifuAesthetic"
 activation_type = "ReLU"        # 指定あり → ReLU活性化関数を使用
 final_activation_type = "Sigmoid"  # 指定あり → 最終層にSigmoid活性化関数を使用
 
+[pony_v7_aesthetic]
+model_path = "https://huggingface.co/purplesmartai/aesthetic-classifier/resolve/main/v2.ckpt"
+base_model = "openai/clip-vit-large-patch14"
+device = "cuda"
+class = "PonyV7Aesthetic"
+activation_type = "ReLU"
+estimated_size_gb = 0.016
+type = "scorer"
+capabilities = ["scores", "score_labels"]
+
 # [ImageReward] #TODO: 実装がクソややこしいので後回し `pip install image-reward` でライブラリとして導入すると依存関係の互換性で問題が出る
 # BLIPの開発元のライブラリ `salesforce-lavis`は Rustのビルドツールを要求されるからユーザーにわざわざ入れさせたくない
 # type = "blip_mlp"

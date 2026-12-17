@@ -42,6 +42,16 @@ estimated_size_gb = 0.002
 type = "scorer"
 capabilities = [ "scores",]
 
+[pony_v7_aesthetic]
+model_path = "https://huggingface.co/purplesmartai/aesthetic-classifier/resolve/main/v2.ckpt"
+base_model = "openai/clip-vit-large-patch14"
+device = "cuda"
+class = "PonyV7Aesthetic"
+activation_type = "ReLU"
+estimated_size_gb = 0.016
+type = "scorer"
+capabilities = [ "scores", "score_labels",]
+
 [idolsankaku-eva02-large-tagger-v1]
 model_path = "deepghs/idolsankaku-eva02-large-tagger-v1"
 class = "WDTagger"
